@@ -1,8 +1,18 @@
+/**
+ * @name Catppuccin Mocha
+ * @author greyxp1
+ * @description Catppuccin Mocha palette with Apple emojis.
+ */
+
 @import url(https://mwittrien.github.io/BetterDiscordAddons/Themes/EmojiReplace/base/Apple.css);
-div[class^="winButtons_"] {display: none !important;}
+div[class*="winButtons_"] {display: none !important;}
 
 .visual-refresh.theme-dark,
-.visual-refresh .theme-dark {
+.visual-refresh .theme-dark,
+.visual-refresh.theme-darker,
+.visual-refresh .theme-darker,
+.visual-refresh.theme-midnight,
+.visual-refresh .theme-midnight {
   --brand-500: #89b4fa;
   --brand-530: #71a4f9;
   --brand-560: #5895f8;
