@@ -8,12 +8,11 @@ import type { Channel } from "@vencord/discord-types";
 import { findComponentByCodeLazy } from "@webpack";
 import { ChannelStore, Constants, IconUtils, Menu, Popout, React, RestAPI, SelectedChannelStore, Tooltip } from "@webpack/common";
 
-type EmojiList = string[];
 type EmojiRule = "users" | "channels";
 type Rules = {
     ignored: Record<string, true>;
-    users: Record<string, EmojiList>;
-    channels: Record<string, EmojiList>;
+    users: Record<string, string[]>;
+    channels: Record<string, string[]>;
 };
 
 const settings = definePluginSettings({
@@ -30,7 +29,7 @@ function cloneRules(): Rules {
     return JSON.parse(JSON.stringify(settings.store.rules));
 }
 
-function setEmojis(rule: EmojiRule, id: string, emojis: EmojiList): void {
+function setEmojis(rule: EmojiRule, id: string, emojis: string[]): void {
     const rules = cloneRules();
     const values = rules[rule];
     if (emojis.length) values[id] = emojis;
@@ -48,7 +47,7 @@ function setUserIgnored(userId: string, ignored: boolean): void {
 
 let generation = 0;
 
-function getReactionEmojis(authorId: string, channelId: string, isBot: boolean): EmojiList | undefined {
+function getReactionEmojis(authorId: string, channelId: string, isBot: boolean): string[] | undefined {
     const { users, channels, ignored } = settings.store.rules;
     const user = users[authorId];
     const channel = ignored[authorId] || isBot && settings.store.ignoreBots ? undefined : channels[channelId];
@@ -59,7 +58,8 @@ function getReactionEmojis(authorId: string, channelId: string, isBot: boolean):
 
 async function addReactions(channelId: string, messageId: string, authorId: string, isBot: boolean): Promise<void> {
     const batch = generation;
-    for (const emoji of getReactionEmojis(authorId, channelId, isBot) ?? []) {
+    const emojis = getReactionEmojis(authorId, channelId, isBot) ?? [];
+    for (const emoji of emojis) {
         if (batch !== generation) return;
         if (!getReactionEmojis(authorId, channelId, isBot)?.includes(emoji)) continue;
         try {
@@ -161,21 +161,16 @@ function EmojiPreview({ emoji }: { emoji: string; }) {
         : <span>{emoji}</span>;
 }
 
-function ContextEmojiRow({ initialEmojis, channelId, onChange, initialIgnored = false, onIgnoreChange }: {
-    initialEmojis: EmojiList;
-    channelId?: string;
-    onChange(emojis: EmojiList): void;
-    initialIgnored?: boolean;
-    onIgnoreChange?(ignored: boolean): void;
-}) {
-    const [emojis, setLocalEmojis] = React.useState(initialEmojis);
-    const [ignored, setIgnored] = React.useState(initialIgnored);
+function ContextEmojiRow({ rule, id }: { rule: EmojiRule; id: string; }) {
+    const { rules } = settings.use(["rules"]);
+    const emojis = rules[rule][id] ?? [];
+    const isUser = rule === "users";
+    const ignored = !!rules.ignored[id];
     const rowRef = React.useRef<HTMLSpanElement>(null);
     const toggleLabel = `${ignored ? "Enable" : "Disable"} channel reactions for this user`;
 
-    function update(emojis: EmojiList): void {
-        setLocalEmojis(emojis);
-        onChange(emojis);
+    function update(emojis: string[]): void {
+        setEmojis(rule, id, emojis);
     }
 
     return (
@@ -183,7 +178,7 @@ function ContextEmojiRow({ initialEmojis, channelId, onChange, initialIgnored = 
             event.preventDefault();
             event.stopPropagation();
         }}>
-            <span>{onIgnoreChange ? "Auto React" : "Channel Auto React"}</span>
+            <span>{isUser ? "Auto React" : "Channel Auto React"}</span>
             <span className="auto-react-menu-emojis">
                 {emojis.map(emoji => (
                     <button key={emoji} type="button" className="auto-react-menu-emoji" aria-label={`Remove ${emoji}`}
@@ -193,12 +188,12 @@ function ContextEmojiRow({ initialEmojis, channelId, onChange, initialIgnored = 
                     </button>
                 ))}
                 <ContextPickerButton
-                    channelId={channelId}
+                    channelId={isUser ? undefined : id}
                     targetRef={rowRef}
-                    tooltip={`Add ${onIgnoreChange ? "user" : "channel"} reaction`}
+                    tooltip={`Add ${isUser ? "user" : "channel"} reaction`}
                     onSelect={emoji => !emojis.includes(emoji) && update([...emojis, emoji])}
                 />
-                {onIgnoreChange && <Tooltip text={toggleLabel} position="right" delay={750} hideOnClick tooltipClassName="auto-react-layer-content">
+                {isUser && <Tooltip text={toggleLabel} position="right" delay={750} hideOnClick tooltipClassName="auto-react-layer-content">
                     {({ onMouseEnter, onMouseLeave }) => <button
                         type="button"
                         className={`auto-react-channel-toggle${ignored ? " auto-react-channel-toggle-ignored" : ""}`}
@@ -206,11 +201,7 @@ function ContextEmojiRow({ initialEmojis, channelId, onChange, initialIgnored = 
                         aria-pressed={ignored}
                         onMouseEnter={onMouseEnter}
                         onMouseLeave={onMouseLeave}
-                        onClick={() => {
-                            const next = !ignored;
-                            setIgnored(next);
-                            onIgnoreChange(next);
-                        }}
+                        onClick={() => setUserIgnored(id, !ignored)}
                     ><span aria-hidden="true">#</span></button>}
                 </Tooltip>}
             </span>
@@ -218,40 +209,17 @@ function ContextEmojiRow({ initialEmojis, channelId, onChange, initialIgnored = 
     );
 }
 
-const userContextMenu: NavContextMenuPatchCallback = (children, { user, channel }) => {
-    const userId = user?.id;
-    if (!userId) return;
-    const { users, ignored } = settings.store.rules;
-    children.push(
+function ruleMenu(rule: EmojiRule, id: string) {
+    return (
         <Menu.MenuGroup>
-            <Menu.MenuItem id="auto-react-user-emojis" label={
-                <ContextEmojiRow
-                    initialEmojis={users[userId] ?? []}
-                    initialIgnored={!!ignored[userId]}
-                    onChange={emojis => setEmojis("users", userId, emojis)}
-                    onIgnoreChange={ignored => setUserIgnored(userId, ignored)}
-                />
-            } />
+            <Menu.MenuItem id={rule === "users" ? "auto-react-user-emojis" : "auto-react-channel-emojis"}
+                label={<ContextEmojiRow rule={rule} id={id} />} />
         </Menu.MenuGroup>
     );
-    if (channel?.isDM()) channelContextMenu(children, { channel });
-};
+}
 
 const channelContextMenu: NavContextMenuPatchCallback = (children, { channel }) => {
-    const channelId = channel?.id;
-    if (!channelId) return;
-    children.push(
-        <Menu.MenuGroup>
-            <Menu.MenuItem id="auto-react-channel-emojis" label={
-                <ContextEmojiRow
-                    initialEmojis={settings.store.rules.channels[channelId] ?? []}
-                    channelId={channelId}
-                    onChange={emojis => setEmojis("channels", channelId, emojis)}
-                />
-            } />
-
-        </Menu.MenuGroup>
-    );
+    if (channel?.id) children.push(ruleMenu("channels", channel.id));
 };
 
 export default definePlugin({
@@ -272,6 +240,10 @@ export default definePlugin({
     contextMenus: {
         "channel-context": channelContextMenu,
         "gdm-context": channelContextMenu,
-        "user-context": userContextMenu
+        "user-context": (children, { user, channel }) => {
+            if (!user?.id) return;
+            children.push(ruleMenu("users", user.id));
+            if (channel?.isDM()) channelContextMenu(children, { channel });
+        }
     }
 });
